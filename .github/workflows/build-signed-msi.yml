@@ -118,7 +118,8 @@ jobs:
             -SignedMsi out/Freefall-windows-x64.msi `
             -UpstreamMsiUrl $env:UPSTREAM_MSI_URL `
             -UpstreamSha256 $env:UPSTREAM_SHA256 `
-            -OutJson out/content-diff.json
+            -OutJson out/content-diff.json `
+            -MirrorJson out/msi-compare.json
 
       - name: Upload signed MSI and Windows verification artifacts
         if: steps.precheck.outputs.should_run == 'true'
@@ -133,6 +134,7 @@ jobs:
             out/stage-manifest-presign.json
             out/windows-verify.json
             out/content-diff.json
+            out/msi-compare.json
             out/input-validation.json
           if-no-files-found: error
           retention-days: 5
@@ -234,6 +236,7 @@ jobs:
             --extra-file out/stage-manifest-presign.json \
             --extra-file out/windows-verify.json \
             --extra-file out/content-diff.json \
+            --extra-file out/msi-compare.json \
             --extra-file out/clamav.json \
             --extra-file out/vt.json \
             --out out/hygiene.json
@@ -271,6 +274,7 @@ jobs:
             out/stage-manifest-presign.json
             out/windows-verify.json
             out/content-diff.json
+            out/msi-compare.json
             out/clamav.json
             out/vt.json
             out/hygiene.json

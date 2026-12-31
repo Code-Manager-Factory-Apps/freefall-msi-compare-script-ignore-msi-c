@@ -43,6 +43,16 @@ def review_verdicts(raw):
         data = raw.get("reviews", raw)
     else:
         data = {}
+    if isinstance(data, list):
+        # The source file records review objects as a list, while the public
+        # evidence schema uses a map keyed by the canonical reviewer id.
+        data = {
+            str(item.get("id") or item.get("name") or ""): item
+            for item in data
+            if isinstance(item, dict)
+        }
+    if not isinstance(data, dict):
+        data = {}
     result = {}
     for name in REVIEW_NAMES:
         value = data.get(name)

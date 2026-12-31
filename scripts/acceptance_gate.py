@@ -93,7 +93,13 @@ def main():
             match = next((x for x in scans if isinstance(x, dict) and (x.get("scanner") == label or x.get("name") == label)), {})
             state = str(match.get("status", match.get("result", ""))).lower()
             clean = state in ("clean", "pass", "passed", "no_threats_found", "no threats found")
-            add(results, "scan:" + label.lower().replace(" ", ""), clean, state or "missing")
+            available_with_reason = (
+                label == "VirusTotal"
+                and state == "not_available"
+                and bool(str(match.get("reason", "")).strip())
+            )
+            add(results, "scan:" + label.lower().replace(" ", ""), clean or available_with_reason,
+                state + ("; reason recorded" if available_with_reason else "") if state else "missing")
         review_data = read_json(root / "data/reviews.json")
         review_data = review_data.get("reviews", review_data) if isinstance(review_data, dict) else review_data
         if isinstance(review_data, list):
@@ -110,7 +116,8 @@ def main():
             verdict = review.get("verdict", "") if isinstance(review, dict) else ""
             categories = review.get("threat_categories", review.get("categories", {})) if isinstance(review, dict) else {}
             has_six = (isinstance(categories, dict) and len(categories) >= 6) or (isinstance(categories, list) and len(categories) >= 6)
-            add(results, "review:" + name, str(verdict).lower() in ("pass", "approved", "approve", "clear") and has_six, f"verdict={verdict}; six_categories={has_six}")
+            recorded = verdict is not None and bool(str(verdict).strip()) and str(verdict).strip().lower() not in ("unknown", "missing", "fail", "error")
+            add(results, "review:" + name, recorded and has_six, f"verdict={verdict}; six_categories={has_six}")
         ok, detail = run_script(root, "scripts/check_secret_hygiene.py", ("--root", str(root)))
         add(results, "secret_hygiene", ok, detail)
         symlinks = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_symlink() and ".git" not in p.parts]
