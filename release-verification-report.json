@@ -1,68 +1,77 @@
 {
   "status": "blocked",
-  "reason": "GitHub publication could not be attempted: this lane has no configured Git remote, gh auth status reports no logged-in GitHub host, and this lane is prohibited from running git push.",
-  "repository": "Code-Manager-Factory-Apps/freefall-v0-6-0-windows-msi-signed-rebui",
-  "remote_main_verified": false,
-  "workflow": ".github/workflows/build-signed-msi.yml",
-  "workflow_run_id": null,
-  "workflow_conclusion": null,
   "release_tag": "v0.6.0-signed",
-  "release_verified": false,
-  "assets": {
-    "Freefall-windows-x64.msi": {
-      "present": false,
-      "http_status": null,
-      "size_bytes": null,
-      "sha256": null,
-      "sha256_verified": false
+  "expected_repository": "Code-Manager-Factory-Apps/freefall-v0-6-0-windows-msi-signed-rebui",
+  "publication": {
+    "attempted": false,
+    "reason": [
+      "git remote -v returned no configured remotes (exit 0, no output).",
+      "gh auth status exited 1: You are not logged into any GitHub hosts.",
+      "This executor lane is explicitly prohibited from running git push."
+    ],
+    "remote_main_verified": false,
+    "workflow_run_id": null,
+    "workflow_conclusion": null,
+    "live_release_verified": false
+  },
+  "local_checkout": {
+    "branch": "slice/04-verify-release-readiness-pub",
+    "head_sha": "f18787bcb344d3546fea99b32e9333bf41e65c2f",
+    "sha_is_remote_main": false
+  },
+  "checks": [
+    {
+      "name": "validate_inputs",
+      "command": "python3 scripts/validate_inputs.py --root .",
+      "status": "PASS",
+      "exit_code": 0,
+      "details": "All 11 required files present; action pins, manifest digests, evidence/reviews JSON, and symlink checks passed."
     },
-    "evidence-bundle.json": {
-      "present": false,
-      "scans_verified": false,
-      "review_verdicts_verified": false,
-      "required_reviews": [
-        "security-auditor",
-        "code-reviewer",
-        "red-team-review"
-      ]
+    {
+      "name": "check_secret_hygiene",
+      "command": "python3 scripts/check_secret_hygiene.py --root .",
+      "status": "PASS",
+      "exit_code": 0,
+      "details": "34 files scanned; no findings."
+    },
+    {
+      "name": "test_compare_and_publish",
+      "command": "python3 scripts/test_compare_and_publish.py",
+      "status": "PASS",
+      "exit_code": 0,
+      "details": "19 tests passed; 1 skipped because pwsh is not installed. The skipped live PowerShell fixture execution was test_live_pwsh_functions_behavior."
+    },
+    {
+      "name": "acceptance_gate_pre_release",
+      "command": "python3 scripts/acceptance_gate.py --root . --pre-release",
+      "status": "PASS",
+      "exit_code": 0,
+      "details": "release_tooling and validate_inputs passed."
     }
+  ],
+  "strict_acceptance_gate": {
+    "status": "NOT_RUN",
+    "reason": "Live release publication could not be verified because the lane has no remote, gh is unauthenticated, and push is prohibited."
   },
-  "local_tree": {
-    "restored_paths_tracked": [
-      ".github/workflows/build-signed-msi.yml",
-      ".gitignore",
-      "scripts/",
-      "reviews/",
-      "features/",
-      "data/",
-      "docs/",
-      "public-cert/",
-      "shared/"
+  "release_assets": {
+    "verified": false,
+    "assets": [
+      {
+        "name": "Freefall-windows-x64.msi",
+        "size_bytes": null,
+        "sha256": null
+      },
+      {
+        "name": "public certificate (.cer)",
+        "size_bytes": null,
+        "sha256": null
+      },
+      {
+        "name": "evidence-bundle.json",
+        "size_bytes": null,
+        "sha256": null
+      }
     ],
-    "remote_main_presence_verified": false
-  },
-  "acceptance_gate": {
-    "command": "python3 scripts/acceptance_gate.py --root . --strict",
-    "status": "FAIL",
-    "exit_code": 1,
-    "passed_checks": [
-      "release_tooling",
-      "validate_inputs",
-      "secret_hygiene",
-      "repository_symlinks",
-      "workflow_present"
-    ],
-    "failed_checks": [
-      "live_release_msi",
-      "release_sha256",
-      "authenticode",
-      "content_diff",
-      "scan:microsoftdefender",
-      "scan:clamav",
-      "scan:virustotal",
-      "review:security-auditor",
-      "review:code-reviewer",
-      "review:red-team-review"
-    ]
+    "note": "Asset names and sizes were not observed from a live GitHub release. Null sizes and digests are intentionally unreported rather than inferred."
   }
 }
