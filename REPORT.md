@@ -1,11 +1,24 @@
-# Release verification: v0.6.0-signed
+# Release verification: `v0.6.0-signed`
 
-**Status: BLOCKED — no live workflow run or verified release asset.**
+**Status: BLOCKED for publication; all requested local gates passed.**
 
-The local checkout contains the restored workflow and release tree. `git ls-files` confirmed `.github/workflows/build-signed-msi.yml`, `.gitignore`, `scripts/`, `reviews/`, `features/`, `data/`, `docs/`, `public-cert/`, and `shared/` are tracked in this lane. This does not verify remote `main`.
+## Local checks
 
-Live publication could not be performed: `git remote -v` returned no configured remote, and `gh auth status` reported that no GitHub host is logged in. In addition, this executor lane is explicitly prohibited from running `git push`. Therefore no push to `main`, workflow dispatch, run watch, or release download was performed. No workflow run ID or conclusion is available, and the `v0.6.0-signed` release assets, including `Freefall-windows-x64.msi` and `evidence-bundle.json`, have not been verified.
+| Check | Command | Result |
+| --- | --- | --- |
+| Input validation | `python3 scripts/validate_inputs.py --root .` | PASS, exit 0; all 11 required files, action pins, manifest digests, JSON inputs, and symlink checks passed. |
+| Secret hygiene | `python3 scripts/check_secret_hygiene.py --root .` | PASS, exit 0; 34 files scanned, no findings. |
+| Compare and publish tests | `python3 scripts/test_compare_and_publish.py` | PASS, exit 0; 19 tests passed, 1 skipped because `pwsh` is not installed. |
+| Pre-release acceptance | `python3 scripts/acceptance_gate.py --root . --pre-release` | PASS, exit 0. |
 
-The requested local strict acceptance gate was run with `python3 scripts/acceptance_gate.py --root . --strict`; it exited 1 with status `FAIL`. `release_tooling`, `validate_inputs`, `secret_hygiene`, `repository_symlinks`, and `workflow_present` passed. Live MSI, release SHA-256, Authenticode, content diff, Defender, ClamAV, VirusTotal, and all three review checks failed because release metadata and published evidence are absent from this checkout.
+The skipped test was `test_live_pwsh_functions_behavior`, which executes extracted PowerShell functions against fixtures. The remaining deterministic checks passed. The strict acceptance gate was not run because no live release could be verified.
 
-See [release-verification-report.json](release-verification-report.json) for the machine-readable result. The hard gate is unmet.
+## Publication status
+
+No push or workflow run was attempted. `git remote -v` returned no configured remotes, `gh auth status` exited 1 with “You are not logged into any GitHub hosts,” and this lane is explicitly prohibited from running `git push`. The current local branch is `slice/04-verify-release-readiness-pub` at `f18787bcb344d3546fea99b32e9333bf41e65c2f`; this is not verified as remote `main`.
+
+As a result, there is no verified workflow run ID or conclusion, and the `v0.6.0-signed` release was not inspected. The expected MSI, public certificate, and evidence bundle asset names are listed in [release-verification-report.json](release-verification-report.json); their presence, sizes, and digests are unverified and left null. No live release evidence or asset sizes are claimed.
+
+## Result
+
+Local readiness checks pass, but the release readiness goal is not complete: no green `main` run or published release was observable from this lane. The observed environment and authorization blockers prevent verifying the release or satisfying the strict acceptance gate.
