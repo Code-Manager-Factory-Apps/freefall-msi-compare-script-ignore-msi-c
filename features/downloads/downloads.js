@@ -162,7 +162,12 @@ export function renderDownloads(container, data, options = {}) {
     actionRow,
     el('dl', { className: 'data-list' }, [
       ...makeDataRow('Installer File', el('span', { className: 'mono', text: msiFilename })),
-      ...makeDataRow('Installer Size', el('span', { text: formatBytes(release.msi_size_bytes) })),
+      ...makeDataRow(
+        'Installer Size',
+        release.msi_size_bytes !== null && release.msi_size_bytes !== undefined
+          ? el('span', { text: formatBytes(release.msi_size_bytes) })
+          : el('span', { className: 'muted', text: 'Not recorded yet' }),
+      ),
       ...makeDataRow(
         'MSI SHA-256',
         sha256Value

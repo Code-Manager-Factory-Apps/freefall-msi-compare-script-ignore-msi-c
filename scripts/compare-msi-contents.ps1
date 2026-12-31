@@ -23,9 +23,6 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-
 function Write-Utf8NoBom {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -42,33 +39,6 @@ function Write-Utf8NoBom {
 function Get-FileSha256Lower {
     param([Parameter(Mandatory = $true)][string]$Path)
     return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
-}
-
-function Get-BytesSha256Lower {
-    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $hash = $sha.ComputeHash($Bytes)
-        return ([System.BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
-    } finally {
-        $sha.Dispose()
-    }
-}
-
-function Test-BytesEqual {
-    param(
-        [Parameter(Mandatory = $true)][byte[]]$Left,
-        [Parameter(Mandatory = $true)][byte[]]$Right
-    )
-    if ($Left.Length -ne $Right.Length) {
-        return $false
-    }
-    for ($i = 0; $i -lt $Left.Length; $i++) {
-        if ($Left[$i] -ne $Right[$i]) {
-            return $false
-        }
-    }
-    return $true
 }
 
 function Invoke-DownloadWithRetry {
@@ -155,7 +125,15 @@ function Invoke-MsiAdminExtract {
 }
 
 function Get-ExtractedInventory {
-    param([Parameter(Mandatory = $true)][string]$RootDir)
+    param(
+        [Parameter(Mandatory = $true)][string]$RootDir,
+        [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$SourceContainerName
+    )
+
+    $expectedContainerLeaf = [System.IO.Path]::GetFileName($SourceContainerName)
+    if ([string]::IsNullOrWhiteSpace($expectedContainerLeaf) -or $expectedContainerLeaf -notmatch '(?i)\.msi$') {
+        throw "SourceContainerName must be an .msi filename; got '$SourceContainerName'."
+    }
 
     $canonicalRoot = Resolve-CanonicalPath -Path $RootDir
     if ($canonicalRoot.EndsWith([System.IO.Path]::DirectorySeparatorChar) -or $canonicalRoot.EndsWith([System.IO.Path]::AltDirectorySeparatorChar)) {
@@ -171,15 +149,16 @@ function Get-ExtractedInventory {
 
     $map = [ordered]@{}
     $ignoredMsiContainers = New-Object 'System.Collections.Generic.List[string]'
-    $files = @(Get-ChildItem -LiteralPath $canonicalRoot -File -Recurse | Sort-Object FullName)
+    $files = @(Get-ChildItem -LiteralPath $canonicalRoot -File -Recurse -Force | Sort-Object FullName)
     foreach ($f in $files) {
         $canonicalFile = Resolve-CanonicalPath -Path $f.FullName
         if (-not $canonicalFile.StartsWith($expectedPrefix, $prefixCmp)) {
             throw "Extracted file path '$canonicalFile' does not start with canonical root prefix '$expectedPrefix'."
         }
         $rel = $canonicalFile.Substring($expectedPrefix.Length).Replace('\', '/').TrimStart('/')
-        # msiexec /a copies the source .msi into the root of TARGETDIR; exclude ONLY extraction-root *.msi
-        if ($rel -match '(?i)^[^/]+\.msi$') {
+        # msiexec /a copies only the extracted source .msi into the root of TARGETDIR;
+        # exclude ONLY that exact source container at the extraction root (never nested or extra root MSIs).
+        if ($rel.IndexOf('/') -lt 0 -and [string]::Equals($rel, $expectedContainerLeaf, [System.StringComparison]::OrdinalIgnoreCase)) {
             [void]$ignoredMsiContainers.Add($rel)
             continue
         }
@@ -461,137 +440,6 @@ function Compare-DistInfoRecord {
     }
 }
 
-function Read-ZipAppComponents {
-    param([Parameter(Mandatory = $true)][string]$FilePath)
-
-    $bytes = [System.IO.File]::ReadAllBytes($FilePath)
-    $zipStart = -1
-
-    for ($i = 0; $i -le ($bytes.Length - 4); $i++) {
-        if ($bytes[$i] -eq 0x50 -and $bytes[$i + 1] -eq 0x4B -and $bytes[$i + 2] -eq 0x03 -and $bytes[$i + 3] -eq 0x04) {
-            $ms = $null
-            $za = $null
-            try {
-                $ms = New-Object System.IO.MemoryStream($bytes, $i, ($bytes.Length - $i), $false)
-                $za = New-Object System.IO.Compression.ZipArchive($ms, [System.IO.Compression.ZipArchiveMode]::Read, $false)
-                if ($za.Entries.Count -gt 0) {
-                    $zipStart = $i
-                    break
-                }
-            } catch {
-                # Not the actual ZIP archive start; continue scanning
-            } finally {
-                if ($za) { $za.Dispose() }
-                if ($ms) { $ms.Dispose() }
-            }
-        }
-    }
-
-    if ($zipStart -lt 0) {
-        return [ordered]@{
-            is_zipapp = $false
-            reason    = "No valid embedded ZIP archive (PK header) found."
-        }
-    }
-
-    $stubAndShebang = New-Object byte[] $zipStart
-    if ($zipStart -gt 0) {
-        [System.Array]::Copy($bytes, 0, $stubAndShebang, 0, $zipStart)
-    }
-
-    $entries = [ordered]@{}
-    $msFinal = New-Object System.IO.MemoryStream($bytes, $zipStart, ($bytes.Length - $zipStart), $false)
-    $zaFinal = New-Object System.IO.Compression.ZipArchive($msFinal, [System.IO.Compression.ZipArchiveMode]::Read, $false)
-    try {
-        foreach ($entry in ($zaFinal.Entries | Sort-Object FullName)) {
-            $entryStream = $entry.Open()
-            $outMs = New-Object System.IO.MemoryStream
-            try {
-                $entryStream.CopyTo($outMs)
-                $entries[$entry.FullName] = $outMs.ToArray()
-            } finally {
-                $outMs.Dispose()
-                $entryStream.Dispose()
-            }
-        }
-    } finally {
-        $zaFinal.Dispose()
-        $msFinal.Dispose()
-    }
-
-    return [ordered]@{
-        is_zipapp        = $true
-        zip_offset       = $zipStart
-        stub_and_shebang = $stubAndShebang
-        stub_sha256      = (Get-BytesSha256Lower -Bytes $stubAndShebang)
-        entries          = $entries
-    }
-}
-
-function Compare-ZipAppLauncher {
-    param(
-        [Parameter(Mandatory = $true)][string]$UpstreamPath,
-        [Parameter(Mandatory = $true)][string]$SignedPath
-    )
-
-    $up = Read-ZipAppComponents -FilePath $UpstreamPath
-    $sig = Read-ZipAppComponents -FilePath $SignedPath
-
-    if (-not $up.is_zipapp -or -not $sig.is_zipapp) {
-        return [ordered]@{
-            allowed = $false
-            reason  = "Not a zipapp launcher (upstream=$($up.is_zipapp), signed=$($sig.is_zipapp))."
-        }
-    }
-
-    if (-not (Test-BytesEqual -Left $up.stub_and_shebang -Right $sig.stub_and_shebang)) {
-        return [ordered]@{
-            allowed = $false
-            reason  = "Launcher stub+shebang mismatch: upstream_sha256=$($up.stub_sha256) (len=$($up.stub_and_shebang.Length)) vs signed_sha256=$($sig.stub_sha256) (len=$($sig.stub_and_shebang.Length))."
-        }
-    }
-
-    $upKeys = @($up.entries.Keys)
-    $sigKeys = @($sig.entries.Keys)
-    $addedEntries = @($sigKeys | Where-Object { $_ -notin $upKeys })
-    $removedEntries = @($upKeys | Where-Object { $_ -notin $sigKeys })
-    if ($addedEntries.Count -gt 0 -or $removedEntries.Count -gt 0) {
-        return [ordered]@{
-            allowed = $false
-            reason  = "Launcher ZIP entry list mismatch: added=[$($addedEntries -join ', ')], removed=[$($removedEntries -join ', ')]."
-        }
-    }
-
-    $hasMainPy = $false
-    foreach ($key in $upKeys) {
-        if ($key -eq "__main__.py" -or $key -like "*/__main__.py") {
-            $hasMainPy = $true
-        }
-        if (-not (Test-BytesEqual -Left $up.entries[$key] -Right $sig.entries[$key])) {
-            $upEntrySha = Get-BytesSha256Lower -Bytes $up.entries[$key]
-            $sigEntrySha = Get-BytesSha256Lower -Bytes $sig.entries[$key]
-            return [ordered]@{
-                allowed = $false
-                reason  = "Launcher ZIP entry '$key' content mismatch: upstream=$upEntrySha vs signed=$sigEntrySha."
-            }
-        }
-    }
-
-    if (-not $hasMainPy) {
-        return [ordered]@{
-            allowed = $false
-            reason  = "Launcher ZIP archive does not contain __main__.py."
-        }
-    }
-
-    return [ordered]@{
-        allowed     = $true
-        reason      = "Zip-timestamp-only launcher metadata diff: stub+shebang ($($up.stub_sha256)) and all $($upKeys.Count) ZIP entries including __main__.py match upstream byte-for-byte."
-        stub_sha256 = $up.stub_sha256
-        entry_count = $upKeys.Count
-    }
-}
-
 if (-not (Test-Path -LiteralPath $SignedMsi)) {
     throw "SignedMsi does not exist: $SignedMsi"
 }
@@ -617,8 +465,10 @@ try {
     Write-Host "Extracting signed MSI..."
     Invoke-MsiAdminExtract -MsiPath $signedMsiResolved -TargetDir $signedExtractDir
 
-    $upstreamInventory = Get-ExtractedInventory -RootDir $upstreamExtractDir
-    $signedInventory = Get-ExtractedInventory -RootDir $signedExtractDir
+    $upstreamContainerName = Split-Path -Leaf $upstreamMsiPath
+    $signedContainerName = Split-Path -Leaf $signedMsiResolved
+    $upstreamInventory = Get-ExtractedInventory -RootDir $upstreamExtractDir -SourceContainerName $upstreamContainerName
+    $signedInventory = Get-ExtractedInventory -RootDir $signedExtractDir -SourceContainerName $signedContainerName
     $upstreamFiles = $upstreamInventory.files
     $signedFiles = $signedInventory.files
     $upstreamIgnoredMsi = @($upstreamInventory.ignored_msi_containers)
@@ -651,38 +501,6 @@ try {
         $sigInfo = $signedFiles[$rel]
         if ($upInfo.sha256 -eq $sigInfo.sha256) {
             $identicalCount++
-            continue
-        }
-
-        if ($rel -eq "bin/freefall-windows.exe" -or $rel.EndsWith("/bin/freefall-windows.exe")) {
-            $allowedDiffs += [ordered]@{
-                path            = $rel
-                classification  = "signed_binary"
-                reason          = "Expected Authenticode signature diff on bin/freefall-windows.exe."
-                upstream_sha256 = $upInfo.sha256
-                signed_sha256   = $sigInfo.sha256
-            }
-            continue
-        }
-
-        if ($rel.EndsWith(".exe")) {
-            $launcherCheck = Compare-ZipAppLauncher -UpstreamPath $upInfo.full_path -SignedPath $sigInfo.full_path
-            if ($launcherCheck.allowed) {
-                $allowedDiffs += [ordered]@{
-                    path            = $rel
-                    classification  = "zip_timestamp_only"
-                    reason          = $launcherCheck.reason
-                    upstream_sha256 = $upInfo.sha256
-                    signed_sha256   = $sigInfo.sha256
-                }
-                continue
-            }
-            $unexpectedDiffs += [ordered]@{
-                path            = $rel
-                reason          = $launcherCheck.reason
-                upstream_sha256 = $upInfo.sha256
-                signed_sha256   = $sigInfo.sha256
-            }
             continue
         }
 
@@ -719,16 +537,20 @@ try {
     }
 
     if ($recordDiffs.Count -gt 0) {
-        $maxLogLines = 40
-        $displayCount = [Math]::Min($recordDiffs.Count, $maxLogLines)
-        Write-Host "Allowed dist-info/RECORD metadata-only diffs ($($recordDiffs.Count) changed line(s); showing first $displayCount):"
-        for ($idx = 0; $idx -lt $displayCount; $idx++) {
+        $previewLimit = 40
+        $previewCount = [Math]::Min($recordDiffs.Count, $previewLimit)
+        Write-Host "Allowed dist-info/RECORD metadata-only diffs ($($recordDiffs.Count) changed line(s); previewing first $previewCount):"
+        for ($idx = 0; $idx -lt $previewCount; $idx++) {
             $entry = $recordDiffs[$idx]
             Write-Host "  [$($entry.record_file)] $($entry.path): $($entry.upstream_hash) (size=$($entry.upstream_size)) -> $($entry.signed_hash) (size=$($entry.signed_size))"
         }
-        if ($recordDiffs.Count -gt $maxLogLines) {
-            $overflow = $recordDiffs.Count - $maxLogLines
-            Write-Host "  ... and $overflow more changed RECORD line(s) (see JSON report for full list)."
+        if ($recordDiffs.Count -gt $previewLimit) {
+            $remaining = $recordDiffs.Count - $previewLimit
+            Write-Host "Remaining $remaining changed RECORD line(s) (full run log):"
+            for ($idx = $previewLimit; $idx -lt $recordDiffs.Count; $idx++) {
+                $entry = $recordDiffs[$idx]
+                Write-Host "  [$($entry.record_file)] $($entry.path): $($entry.upstream_hash) (size=$($entry.upstream_size)) -> $($entry.signed_hash) (size=$($entry.signed_size))"
+            }
         }
     }
 

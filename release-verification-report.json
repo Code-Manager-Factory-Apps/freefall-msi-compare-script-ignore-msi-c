@@ -5,9 +5,9 @@
   "publication": {
     "attempted": false,
     "reason": [
-      "git remote -v returned no configured remotes (exit 0, no output).",
+      "Workspace snapshot has no .git directory or configured Git remote (git status exited 128: not a git repository).",
       "gh auth status exited 1: You are not logged into any GitHub hosts.",
-      "This executor lane is explicitly prohibited from running git push."
+      "Live GitHub Actions workflow dispatch and v0.6.0-signed release inspection require an authenticated GitHub session."
     ],
     "remote_main_verified": false,
     "workflow_run_id": null,
@@ -15,8 +15,8 @@
     "live_release_verified": false
   },
   "local_checkout": {
-    "branch": "slice/04-verify-release-readiness-pub",
-    "head_sha": "f18787bcb344d3546fea99b32e9333bf41e65c2f",
+    "branch": null,
+    "head_sha": null,
     "sha_is_remote_main": false
   },
   "checks": [
@@ -25,21 +25,21 @@
       "command": "python3 scripts/validate_inputs.py --root .",
       "status": "PASS",
       "exit_code": 0,
-      "details": "All 11 required files present; action pins, manifest digests, evidence/reviews JSON, and symlink checks passed."
+      "details": "All 12 required files present (including .github/workflows/build-signed-msi.yml); all 11 workflow action SHA pins, manifest digests, evidence/reviews JSON, and symlink checks passed with zero skips."
     },
     {
       "name": "check_secret_hygiene",
       "command": "python3 scripts/check_secret_hygiene.py --root .",
       "status": "PASS",
       "exit_code": 0,
-      "details": "34 files scanned; no findings."
+      "details": "32 files scanned; 0 findings."
     },
     {
       "name": "test_compare_and_publish",
       "command": "python3 scripts/test_compare_and_publish.py",
       "status": "PASS",
       "exit_code": 0,
-      "details": "19 tests passed; 1 skipped because pwsh is not installed. The skipped live PowerShell fixture execution was test_live_pwsh_functions_behavior."
+      "details": "20 tests discovered: 19 passed, 1 skipped (test_live_pwsh_functions_behavior) because pwsh is not installed in this Linux container."
     },
     {
       "name": "acceptance_gate_pre_release",
@@ -51,7 +51,7 @@
   ],
   "strict_acceptance_gate": {
     "status": "NOT_RUN",
-    "reason": "Live release publication could not be verified because the lane has no remote, gh is unauthenticated, and push is prohibited."
+    "reason": "Live release publication could not be verified because this workspace has no git remote and gh is unauthenticated."
   },
   "release_assets": {
     "verified": false,
@@ -62,7 +62,22 @@
         "sha256": null
       },
       {
-        "name": "public certificate (.cer)",
+        "name": "Freefall-v0.6.0-SelfSigned.cer",
+        "size_bytes": null,
+        "sha256": null
+      },
+      {
+        "name": "Freefall-v0.6.0-SelfSigned.pem",
+        "size_bytes": null,
+        "sha256": null
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "size_bytes": null,
+        "sha256": null
+      },
+      {
+        "name": "INSTALL-CERTIFICATE-GUIDE.md",
         "size_bytes": null,
         "sha256": null
       },
@@ -72,6 +87,6 @@
         "sha256": null
       }
     ],
-    "note": "Asset names and sizes were not observed from a live GitHub release. Null sizes and digests are intentionally unreported rather than inferred."
+    "note": "Asset sizes and digests were not observed from a live GitHub release and are intentionally left null rather than fabricated."
   }
 }

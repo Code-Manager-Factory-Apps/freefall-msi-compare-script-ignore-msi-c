@@ -125,12 +125,17 @@ class TestCompareMsiContentsInvariants(unittest.TestCase):
         self.assertIn("[System.IO.Path]::GetFullPath", self.ps1_text)
         self.assertIn("^[A-Za-z]:[\\\\/]$", self.ps1_text)
 
-    def test_extracted_inventory_root_only_msi_exclusion_and_prefix_assert(self) -> None:
+    def test_extracted_inventory_exact_source_msi_exclusion_force_and_prefix_assert(self) -> None:
         self.assertIn("function Get-ExtractedInventory", self.ps1_text)
-        self.assertIn("Get-ChildItem -LiteralPath $canonicalRoot -File -Recurse | Sort-Object FullName", self.ps1_text)
+        self.assertIn("[string]$SourceContainerName", self.ps1_text)
+        self.assertIn("Get-ChildItem -LiteralPath $canonicalRoot -File -Recurse -Force | Sort-Object FullName", self.ps1_text)
         self.assertIn("if (-not $canonicalFile.StartsWith($expectedPrefix, $prefixCmp))", self.ps1_text)
-        # Only extraction-root *.msi (no slash) is skipped; nested sub/*.msi is NOT matched.
-        self.assertIn("if ($rel -match '(?i)^[^/]+\\.msi$')", self.ps1_text)
+        # Only the exact extraction-root source .msi container is skipped; extra root *.msi and nested sub/*.msi are NOT ignored.
+        self.assertIn("$rel.IndexOf('/') -lt 0", self.ps1_text)
+        self.assertIn("[string]::Equals($rel, $expectedContainerLeaf, [System.StringComparison]::OrdinalIgnoreCase)", self.ps1_text)
+        self.assertNotIn("(?i)^[^/]+\\.msi$", self.ps1_text)
+        self.assertIn("Get-ExtractedInventory -RootDir $upstreamExtractDir -SourceContainerName $upstreamContainerName", self.ps1_text)
+        self.assertIn("Get-ExtractedInventory -RootDir $signedExtractDir -SourceContainerName $signedContainerName", self.ps1_text)
         self.assertIn("ignored_msi_containers", self.ps1_text)
 
     def test_strict_record_csv_and_diff_functions_present(self) -> None:
@@ -142,17 +147,19 @@ class TestCompareMsiContentsInvariants(unittest.TestCase):
         self.assertIn("[System.StringComparer]::Ordinal", self.ps1_text)
 
     def test_whitelist_invariants_and_no_extra_whitelists(self) -> None:
-        # Exactly three allowed diff classifications exist in compare-msi-contents.ps1.
+        # Strictly enforce §1c: ONLY dist-info/RECORD metadata-only diffs are allowed (no executable/launcher whitelists).
         classifications = re.findall(r'classification\s*=\s*"([^"]+)"', self.ps1_text)
-        self.assertEqual(
-            classifications,
-            ["signed_binary", "zip_timestamp_only", "dist_info_record_metadata_only"],
-        )
+        self.assertEqual(classifications, ["dist_info_record_metadata_only"])
+        self.assertNotIn("signed_binary", self.ps1_text)
+        self.assertNotIn("zip_timestamp_only", self.ps1_text)
+        self.assertNotIn("Compare-ZipAppLauncher", self.ps1_text)
+        self.assertNotIn("freefall-windows.exe", self.ps1_text)
         self.assertIn("(?i)(^|/)[^/]+\\.dist-info/RECORD$", self.ps1_text)
 
-    def test_log_cap_40_and_json_report_keys(self) -> None:
-        self.assertIn("$maxLogLines = 40", self.ps1_text)
-        self.assertIn("more changed RECORD line(s)", self.ps1_text)
+    def test_log_preview_40_plus_full_run_log_and_json_report_keys(self) -> None:
+        self.assertIn("$previewLimit = 40", self.ps1_text)
+        self.assertIn("Remaining $remaining changed RECORD line(s) (full run log):", self.ps1_text)
+        self.assertIn("for ($idx = $previewLimit; $idx -lt $recordDiffs.Count; $idx++)", self.ps1_text)
         for key in (
             "ignored_msi_containers",
             "record_diffs",
@@ -171,6 +178,8 @@ class TestCompareMsiContentsInvariants(unittest.TestCase):
             root_dir = tmp_path / "extracted"
             (root_dir / "sub").mkdir(parents=True)
             (root_dir / "Freefall-windows-x64.msi").write_bytes(b"root-msi")
+            (root_dir / "extra.msi").write_bytes(b"extra-root-msi")
+            (root_dir / ".hidden-payload").write_text("hidden", encoding="utf-8")
             (root_dir / "sub" / "nested.msi").write_bytes(b"nested-msi")
             (root_dir / "sub" / "keep.txt").write_text("hello", encoding="utf-8")
 
@@ -208,7 +217,7 @@ class TestCompareMsiContentsInvariants(unittest.TestCase):
             driver.write_text(
                 funcs_ps
                 + f"""
-$inv = Get-ExtractedInventory -RootDir {json.dumps(str(root_dir))}
+$inv = Get-ExtractedInventory -RootDir {json.dumps(str(root_dir))} -SourceContainerName 'Freefall-windows-x64.msi'
 $cmpOk = Compare-DistInfoRecord -RelPath 'Lib/site-packages/pkg.dist-info/RECORD' -UpstreamPath {json.dumps(str(rec_up))} -SignedPath {json.dumps(str(rec_sig_ok))}
 $cmpAdded = Compare-DistInfoRecord -RelPath 'Lib/site-packages/pkg.dist-info/RECORD' -UpstreamPath {json.dumps(str(rec_up))} -SignedPath {json.dumps(str(rec_sig_added))}
 $badQuote = Read-DistInfoRecordCsv -FilePath {json.dumps(str(rec_bad_quote))}
@@ -237,7 +246,7 @@ $trail = Split-CsvRecordLine -Line '"abc"def,1,2'
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             out = json.loads(proc.stdout)
             self.assertEqual(out["ignored"], ["Freefall-windows-x64.msi"])
-            self.assertEqual(sorted(out["files"]), ["sub/keep.txt", "sub/nested.msi"])
+            self.assertEqual(sorted(out["files"]), [".hidden-payload", "extra.msi", "sub/keep.txt", "sub/nested.msi"])
             self.assertTrue(out["cmp_ok"]["allowed"])
             self.assertEqual(len(out["cmp_ok"]["changed_entries"]), 1)
             self.assertEqual(out["cmp_ok"]["changed_entries"][0]["path"], "pkg/a,b.py")
@@ -531,6 +540,16 @@ class TestValidateInputsAndSecretHygiene(unittest.TestCase):
     def test_validate_inputs_passes_on_repo_root(self) -> None:
         report = validate_inputs.validate_inputs(REPO_ROOT)
         self.assertEqual(report["status"], "PASS", msg=report)
+
+    def test_validate_inputs_fails_when_workflow_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_minimal_strict_repo(root)
+            (root / ".github/workflows/build-signed-msi.yml").unlink()
+            report = validate_inputs.validate_inputs(root)
+            self.assertEqual(report["status"], "FAIL")
+            self.assertEqual(report["checks"]["required_files"]["status"], "FAIL")
+            self.assertEqual(report["checks"]["workflow_action_pins"]["status"], "FAIL")
 
     def test_validate_inputs_fails_on_pin_drift_and_bad_digest_and_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
